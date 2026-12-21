@@ -63,7 +63,7 @@ jobs:
               run: |
                   docker run -d --name demo -p 127.0.0.1:8080:8000 "$IMAGE:$GITHUB_SHA"
                   trap 'docker logs demo; docker rm -f demo' EXIT
-                  curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://localhost:8080/up
+                  curl -fsS --retry 10 --retry-all-errors --retry-delay 2 --max-time 5 http://localhost:8080/up
                   curl -fsS http://localhost:8080/api/version | jq -e '.laravel | length > 0'
                   curl -fsS http://localhost:8080/ | grep -q '/build/assets/'
                   docker exec demo test ! -e /app/.env
@@ -99,5 +99,5 @@ jobs:
                   test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:latest")" = "$GITHUB_SHA"
                   docker run -d --name demo -p 127.0.0.1:8080:8000 "$IMAGE:latest"
                   trap 'docker logs demo; docker rm -f demo' EXIT
-                  curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://localhost:8080/up
+                  curl -fsS --retry 10 --retry-all-errors --retry-delay 2 --max-time 5 http://localhost:8080/up
                   curl -fsS http://localhost:8080/api/version | jq -e '.laravel | length > 0'
