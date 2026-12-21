@@ -6,7 +6,13 @@
 
 ## Docker Desktop で試す
 
-Docker Desktop を Linux コンテナモードで起動してから、PowerShell などで実行します。
+ソースは Public、GHCR イメージは **Private** です。Docker Desktop を Linux コンテナモードで起動します。GitHub でパッケージの読み取り権限があるアカウントを使い、初回は以下を実行してください。パスワード欄には `read:packages` 権限のある [Personal access token (classic)](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry) を入力します。トークンをコマンドやファイルに直接書かないでください。
+
+```sh
+docker login ghcr.io -u YOUR_GITHUB_USERNAME
+```
+
+ログイン後に次を実行します。Docker Compose を使う場合も同じログインが必要です。
 
 ```sh
 docker pull ghcr.io/kkk30/laravel-rust-docker-demo:latest

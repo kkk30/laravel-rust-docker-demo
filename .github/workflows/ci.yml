@@ -45,9 +45,15 @@ jobs:
             - run: npm run build
 
     image:
+        needs: [rust, frontend]
         runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            packages: write
         steps:
             - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
             - name: Build Linux image
               run: |
                   docker build --tag "$IMAGE:$GITHUB_SHA" \
@@ -61,29 +67,8 @@ jobs:
                   curl -fsS http://localhost:8080/api/version | jq -e '.laravel | length > 0'
                   curl -fsS http://localhost:8080/ | grep -q '/build/assets/'
                   docker exec demo test ! -e /app/.env
-            - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-              run: docker save "$IMAGE:$GITHUB_SHA" -o image.tar
-            - uses: actions/upload-artifact@v4
+            - name: Push the tested image directly to private GHCR
               if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-              with:
-                  name: linux-amd64
-                  path: image.tar
-                  retention-days: 3
-                  compression-level: 1
-
-    publish:
-        needs: [rust, frontend, image]
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            packages: write
-        steps:
-            - uses: actions/download-artifact@v4
-              with:
-                  name: linux-amd64
-            - run: docker load -i image.tar
-            - name: Publish the tested image to GHCR
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
@@ -91,3 +76,28 @@ jobs:
                   docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
                   docker push "$IMAGE:$GITHUB_SHA"
                   docker push "$IMAGE:latest"
+
+    pull-test:
+        needs: image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        runs-on: ubuntu-latest
+        permissions:
+            packages: read
+        steps:
+            - name: Verify anonymous access is denied
+              run: |
+                  if docker pull "$IMAGE:latest"; then
+                      echo "::error::Unexpected anonymous access to GHCR"
+                      exit 1
+                  fi
+            - name: Pull and start the published image on a clean runner
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+                  docker pull "$IMAGE:latest"
+                  test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:latest")" = "$GITHUB_SHA"
+                  docker run -d --name demo -p 127.0.0.1:8080:8000 "$IMAGE:latest"
+                  trap 'docker logs demo; docker rm -f demo' EXIT
+                  curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://localhost:8080/up
+                  curl -fsS http://localhost:8080/api/version | jq -e '.laravel | length > 0'
