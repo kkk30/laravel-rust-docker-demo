@@ -1,6 +1,7 @@
 services:
     web:
-        image: ghcr.io/kkk30/laravel-rust-docker-demo:latest
+        image: ${LARAVEL_IMAGE:-laravel-rust-demo:local}
+        build: .
         ports:
             - '127.0.0.1:8080:8000'
         volumes:
