@@ -1,0 +1,93 @@
+name: CI and Docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/kkk30/laravel-rust-docker-demo
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      DB_CONNECTION: sqlite
+      DATABASE_URL: sqlite://storage/app/database.sqlite?mode=rwc
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run types:check
+      - run: npm run check
+      - run: npm run build
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build Linux image
+        run: |
+          docker build --tag "$IMAGE:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - name: Test the container with a fresh SQLite database
+        run: |
+          docker run -d --name demo -p 127.0.0.1:8080:8000 "$IMAGE:$GITHUB_SHA"
+          trap 'docker logs demo; docker rm -f demo' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://localhost:8080/up
+          curl -fsS http://localhost:8080/api/version | jq -e '.laravel | length > 0'
+          curl -fsS http://localhost:8080/ | grep -q '/build/assets/'
+          docker exec demo test ! -e /app/.env
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: docker save "$IMAGE:$GITHUB_SHA" -o image.tar
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: linux-amd64
+          path: image.tar
+          retention-days: 3
+          compression-level: 1
+
+  publish:
+    needs: [rust, frontend, image]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-amd64
+      - run: docker load -i image.tar
+      - name: Publish the tested image to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:latest"
